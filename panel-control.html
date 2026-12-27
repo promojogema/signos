@@ -402,6 +402,8 @@ textarea.inp{resize:vertical;line-height:1.7}
 .sp-franja{padding:6px 14px;background:var(--bg);border:1px solid var(--border);color:var(--text2);font-family:var(--fm);font-size:10px;cursor:pointer;transition:.15s;user-select:none}
 .sp-franja.on{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}
 
+.sc-vol{flex-wrap:wrap}.sc-vol input[type=range]{min-width:70px;flex:1}
+#limpiar{display:none;border:1px solid var(--accent2);background:var(--s2);padding:14px 16px;margin-bottom:18px;font-size:15px;line-height:1.6}
 #setup{overflow-y:auto;align-items:flex-start}.setup-wrap{margin:auto}
 #setup .serr{position:fixed;top:14px;left:50%;transform:translateX(-50%);width:min(520px,94vw);z-index:400;margin:0;background:#4a0a14;border:2px solid var(--red);color:#fff;font:500 16px/1.45 var(--fb)!important;cursor:pointer}
 @media(max-height:820px){.topbar{position:static}}
@@ -422,7 +424,7 @@ textarea.inp{resize:vertical;line-height:1.7}
 .ibtn,.pl-del{width:42px;height:42px;font-size:16px}.dur-inp{width:66px}.gg-del{opacity:1;inset:0 0 auto auto;width:40px;height:40px}
 .topbar{flex-wrap:wrap;height:auto}.topbar-brand,.topbar-right{height:52px}.topbar-nav{height:52px;scrollbar-width:thin}
 .tnav{font-size:13px;color:var(--text2);padding:0 12px}
-@media(max-width:1500px){.topbar-brand,.topbar-right{border:none}.topbar-nav{order:3;flex:0 0 100%;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));height:auto;border-top:1px solid var(--border)}.tnav{height:44px;padding:0 2px;border-bottom:2px solid var(--border)}}
+@media(max-width:1800px){.topbar-brand,.topbar-right{border:none}.topbar-nav{order:3;flex:0 0 100%;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));height:auto;border-top:1px solid var(--border)}.tnav{height:44px;padding:0 2px;border-bottom:2px solid var(--border)}}
 .hint{font-size:15px;line-height:1.6;color:var(--text2);margin:8px 0 14px}
 .pw{position:relative}.pw .inp{padding-right:90px}.eye{position:absolute;right:0;top:0;height:44px;min-width:78px;background:none;border:none;color:var(--accent);font:600 14px var(--fb);cursor:pointer}
 .link{display:block;background:none;border:none;color:var(--accent);font:500 16px var(--fb);padding:12px 0;cursor:pointer;text-decoration:underline}
@@ -695,6 +697,7 @@ details.adv{border:1px solid var(--border);padding:0 14px;margin-bottom:14px}det
    </div>
    <button class="abtn btn-sm" onclick="showSequenceModal()" title="Ver el orden exacto de reproducción en la TV" style="white-space:nowrap">▶ Ver secuencia</button>
   </div>
+  <div id="limpiar"></div>
   <div class="flist" id="file-list"><div class="empty"><p>No hay archivos todavía.<br>Añade contenido arriba ↑</p></div></div>
  </div>
 
@@ -1684,7 +1687,7 @@ function startListeners() {
     arr.forEach(f => { if (!f.order || f.order < 10000) f.order = f.uploaded || 10000; });
     arr.sort((a,b) => (a.order||0) - (b.order||0));   // el mismo orden que en la TV
     FILES = arr;
-    renderFiles(); updateStats(); updatePlaylistSelect();
+    renderFiles(); updateStats(); updatePlaylistSelect(); renderSalaTabs(); pintarLimpieza();
     if (ge('page-galerias').classList.contains('on')) renderGalleries();
   });
 
@@ -1712,6 +1715,7 @@ function startListeners() {
   DB.ref(`sys/${syncCode}/screens`).on('value', snap => {
     SCREENS = snap.val()||{};
     if (!_moviendoVol) renderScreens();
+    pintarLimpieza();
     pintarProteccion();
     salasDeLasTVs();
     ge('st-screens').textContent = Object.keys(SCREENS).length;
@@ -2067,6 +2071,7 @@ async function loadRooms() {
   renderSalaTabs();
 }
 
+const cuantos = id => { const h = new Set(FILES.map(f=>f.id)); return new Set(lista(ASSIGNMENTS[id]).filter(i=>h.has(i))).size; };
 function renderSalaTabs() {
   const tabs = ge('sala-tabs');
   if (!tabs) return;
@@ -2078,13 +2083,13 @@ function renderSalaTabs() {
   tabs.querySelectorAll('.room').forEach(t => t.remove());
 
   // Contar archivos por sala usando ASSIGNMENTS
-  const countCommon = (ASSIGNMENTS['common'] || []).length;
+  const countCommon = cuantos('common');
   const bc = ge('badge-common');
   if (bc) bc.textContent = countCommon;
 
   // Añadir tab por cada sala
   Object.entries(ROOMS).forEach(([id, room]) => {
-    const count = (ASSIGNMENTS[id] || []).length;
+    const count = cuantos(id);
     const tab = document.createElement('button');
     tab.className = 'sala-tab room' + (currentSala === id ? ' on' : '');
     tab.dataset.sala = id;
@@ -3085,6 +3090,40 @@ async function comprobarProteccion() {
     res.innerHTML = !mia ? '<b style="color:var(--red)">✗ Las reglas no están bien: no dejan entrar ni al panel. Cópialas otra vez y publícalas.</b>' : abierta ? '<b style="color:var(--red)">✗ Sigue abierta. Repite los pasos y no olvides pulsar «Publicar».</b>' : '<b style="color:var(--green)">✓ ¡Protegida! Nadie puede ver la lista de locales ni de llaves.</b>';
     pintarProteccion();
   } catch(e) { res.textContent = 'No se ha podido comprobar: ' + e.message; }
+}
+
+// ══ LIMPIAR LO QUE SOBRA ═════════════════════════════════════════════
+function loQueSobra() {
+  // El mismo archivo apuntado dos veces: se queda el primero
+  const vistos = {}, repes = [];
+  FILES.forEach(f => { const k = f.source === 'local' ? 'l:' + nombreDe(f).toLowerCase() : 'u:' + f.url; if (vistos[k]) repes.push([f, vistos[k]]); else vistos[k] = f; });
+  const mes = 30*86400000;
+  const viejas = Object.entries(SCREENS).filter(([,x]) => !x.name && (!x.lastSeen || ahora() - x.lastSeen > mes)).map(([k]) => k);
+  const drive = FILES.filter(f => /drive\.google\.com/.test(f.url||'') && String(f.type||'').startsWith('video'));
+  return { repes, viejas, drive };
+}
+function pintarLimpieza() {
+  const q = loQueSobra(), e = ge('limpiar'), l = [];
+  if (q.repes.length) l.push(`<b>${q.repes.length} archivo${q.repes.length>1?'s':''} repetido${q.repes.length>1?'s':''}</b> (salen dos veces en cada vuelta): ${q.repes.map(x=>esc(x[0].name)).join(', ')} <button class="abtn" onclick="quitarRepetidos()">Quitar los repetidos</button>`);
+  if (q.viejas.length) l.push(`<b>${q.viejas.length} pantalla${q.viejas.length>1?'s':''} sin nombre</b> que lleva${q.viejas.length>1?'n':''} más de un mes sin conectarse <button class="abtn" onclick="quitarViejas()">Quitarlas de la lista</button>`);
+  if (q.drive.length) l.push(`<b>${q.drive.length} vídeo${q.drive.length>1?'s':''} de Google Drive</b>: normalmente no se ve${q.drive.length>1?'n':''} en la TV. Ponlo${q.drive.length>1?'s':''} en la carpeta del PC y bórralo${q.drive.length>1?'s':''} de aquí.`);
+  e.style.display = l.length ? 'block' : 'none'; e.innerHTML = '🧹 ' + l.join('<br>');
+}
+async function quitarRepetidos() {
+  const { repes } = loQueSobra(); if (!repes.length) return;
+  if (!confirm('Se quitarán del panel las copias repetidas de:\n\n' + repes.map(x=>'· '+x[0].name).join('\n') + '\n\nSe queda una de cada. Los archivos de la carpeta no se tocan. ¿Seguir?')) return;
+  const cambio = {}, u = {}, existe = new Set(FILES.map(f=>f.id));
+  repes.forEach(([f, queda]) => { cambio[f.id] = queda.id; u['files/'+f.id] = null; });
+  const pasar = ids => [...new Set(lista(ids).filter(i=>existe.has(i)).map(i => cambio[i] || i))];
+  Object.keys(ASSIGNMENTS).forEach(k => u['assignments/'+k] = pasar(ASSIGNMENTS[k]));
+  GALLERIES.forEach(g => { if (g.photos) u[`galleries/${g.id}/photos`] = pasar(g.photos); if (g.music) u[`galleries/${g.id}/music`] = pasar(g.music); if (cambio[g.musicId]) u[`galleries/${g.id}/musicId`] = cambio[g.musicId]; });
+  DAYS.forEach(d => FRANJAS.forEach(fr => { const l = lista((PLAYLISTS[d]||{})[fr]); if (l.some(p => cambio[p.id])) { const y = new Set(), n = l.map(p => ({ ...p, id: cambio[p.id] || p.id })).filter(p => !y.has(p.id) && y.add(p.id)); PLAYLISTS[d][fr] = n; u[`playlists/${d}/${fr}`] = n; } }));
+  try { await DB.ref(`sys/${syncCode}`).update(u); toast('Repetidos quitados ✓','ok'); addLog('PANEL', `Quitados ${repes.length} archivos repetidos`, 'info'); renderPlaylistEditor(); } catch(e) { toast('Error: '+e.message,'err'); }
+}
+async function quitarViejas() {
+  const { viejas } = loQueSobra(); if (!viejas.length || !confirm(`¿Quitar ${viejas.length} pantallas sin nombre que llevan más de un mes sin conectarse?\n\nSi alguna sigue en uso, pedirá un código nuevo al encenderla.`)) return;
+  const u = {}; viejas.forEach(k => { u['screens/'+k] = null; u['screen_stats/'+k] = null; u['commands/'+k] = { action:'forget', ts:Date.now() }; });
+  try { await DB.ref(`sys/${syncCode}`).update(u); toast('Pantallas quitadas ✓','ok'); } catch(e) { toast('Error: '+e.message,'err'); }
 }
 
 // ══ ENTRADA DEL PERSONAL ══════════════════════════════════════════════
